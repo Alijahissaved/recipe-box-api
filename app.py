@@ -4,6 +4,7 @@ A working Flask + SQLite CRUD API for recipes. It stores data perfectly —
 and it trusts everyone. There is no authentication and no authorization yet.
 That is the point: you will add both, lesson by lesson, in Units 2 and 3.
 """
+from werkzeug.security import generate_password_hash, check_password_hash
 
 import sqlite3
 
@@ -20,6 +21,18 @@ def get_db():
         g.db.row_factory = sqlite3.Row
         g.db.execute("PRAGMA foreign_keys = ON")
     return g.db
+
+
+def demo_password_hash():
+    """Demo: create a hash and verify correct vs incorrect passwords."""
+    password = "DemoPass123!"  # fake password, just for testing
+    stored_hash = generate_password_hash(password)
+
+    print("DEMO password:", password)
+    print("DEMO stored_hash:", stored_hash)
+
+    print("Correct candidate:", check_password_hash(stored_hash, "DemoPass123!"))
+    print("Wrong candidate:", check_password_hash(stored_hash, "NotThePassword"))
 
 
 @app.teardown_appcontext
@@ -127,6 +140,75 @@ def delete_recipe(recipe_id):
         return jsonify({"error": "recipe not found"}), 404
     return "", 204
 
+
+@app.post("/register")
+def register():
+    data = request.get_json(silent=True)
+    if (
+        not data
+        or not data.get("username")
+        or not data.get("email")
+        or not data.get("password")
+    ):
+        return jsonify({"error": "username, email, and password are required"}), 400
+
+    username = data["username"]
+    email = data["email"]
+    password = data["password"]
+
+    # Hash the password before storing it
+    password_hash = generate_password_hash(password)
+
+    db = get_db()
+    try:
+        cur = db.execute(
+            "INSERT INTO users (username, email, password_hash) VALUES (?, ?, ?)",
+            (username, email, password_hash),
+        )
+        db.commit()
+    except sqlite3.IntegrityError:
+        # Either username or email violated a UNIQUE constraint
+        return jsonify({"error": "username or email already in use"}), 409
+
+    user = db.execute(
+        "SELECT id, username, email FROM users WHERE id = ?", (cur.lastrowid,)
+    ).fetchone()
+
+    return (
+        jsonify(
+            {
+                "id": user["id"],
+                "username": user["username"],
+                "email": user["email"],
+            }
+        ),
+        201,
+    )
+
+@app.post("/login")
+def login():
+    data = request.get_json(silent=True)
+    if not data or not data.get("username") or not data.get("password"):
+        return jsonify({"error": "username and password are required"}), 400
+
+    username = data["username"]
+    password = data["password"]
+
+    db = get_db()
+    user = db.execute(
+        "SELECT id, username, email, password_hash FROM users WHERE username = ?", (username,)
+    ).fetchone()
+
+    if user is None or not check_password_hash(user["password_hash"], password):
+        return jsonify({"error": "invalid username or password"}), 401
+
+    return jsonify(
+    {
+        "id": user["id"],
+        "username": user["username"],
+        "email": user["email"],
+    }
+), 200
 
 if __name__ == "__main__":
     app.run(debug=True)
